@@ -1,0 +1,114 @@
+"""
+Fachada 1:1 de los endpoints de pasajeros del core Django (colección ICON).
+
+Mismas rutas y mismos contratos que Django, para que la APP apunte a este
+backend cambiando solo el host. Django sigue siendo el dueño de usuarios,
+viajes y estados: aquí no hay lógica ni escritura, solo el puente de sesión
+(app/adapters/django_bridge.py).
+"""
+import json as jsonlib
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
+
+from app.adapters.django_bridge import (
+    bridge_request,
+    open_bridge_session,
+    public_request,
+)
+from app.schemas import SessionOut
+from app.security import CurrentUser, get_current_user
+
+router = APIRouter(tags=["bridge"])
+
+# (método, ruta) idénticos a passengers/urls.py de Django.
+_PUBLIC_ROUTES = [
+    ("GET", "/config/operational-params/"),
+    ("POST", "/identify/"),
+    ("POST", "/registration/validate-document/"),
+    ("POST", "/search-beneficiary/"),
+    ("POST", "/beneficiary/operational-profile/"),
+    ("POST", "/corporate/check-email/"),
+]
+
+_AUTHED_ROUTES = [
+    ("GET", "/profile/individual/"),
+    ("PATCH", "/profile/individual/"),
+    ("POST", "/profile/individual/deactivate/"),
+    ("POST", "/profile/individual/confirm-contact-change/"),
+    ("GET", "/profile/individual/addresses/"),
+    ("POST", "/profile/individual/addresses/"),
+    ("PATCH", "/profile/individual/addresses/{address_id}/"),
+    ("DELETE", "/profile/individual/addresses/{address_id}/"),
+    ("GET", "/trips/history/"),
+    ("POST", "/registration/beneficiary-profile/"),
+    ("GET", "/beneficiary/me/"),
+    ("GET", "/beneficiary/authorizations/"),
+    ("POST", "/beneficiary/trips/{travel_id}/cancel/"),
+    ("POST", "/beneficiary/trips/{travel_id}/reschedule/"),
+    ("GET", "/beneficiary/addresses/"),
+    ("POST", "/beneficiary/addresses/"),
+    ("PATCH", "/beneficiary/addresses/{address_id}/"),
+    ("DELETE", "/beneficiary/addresses/{address_id}/"),
+    ("GET", "/beneficiary/trips/history/"),
+    ("GET", "/corporate/config/"),
+]
+
+
+async def _body(request: Request) -> dict | None:
+    raw = await request.body()
+    if not raw:
+        return None
+    try:
+        parsed = jsonlib.loads(raw)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _django_path(request: Request) -> str:
+    # Las rutas son idénticas; solo se quita el prefijo /api del router.
+    path = request.url.path
+    return path.removeprefix("/api") or "/"
+
+
+async def _forward_public(request: Request) -> JSONResponse:
+    return await public_request(
+        request.method,
+        _django_path(request),
+        json=await _body(request),
+        params=dict(request.query_params),
+    )
+
+
+async def _forward_authed(
+    request: Request, user: CurrentUser = Depends(get_current_user)
+) -> JSONResponse:
+    return await bridge_request(
+        user,
+        request.method,
+        _django_path(request),
+        json=await _body(request),
+        params=dict(request.query_params),
+    )
+
+
+for _method, _path in _PUBLIC_ROUTES:
+    router.add_api_route(_path, _forward_public, methods=[_method])
+
+for _method, _path in _AUTHED_ROUTES:
+    router.add_api_route(_path, _forward_authed, methods=[_method])
+
+
+@router.post("/register/individual/", response_model=SessionOut, status_code=201)
+async def register_individual(request: Request) -> SessionOut:
+    """
+    Alta de individual: Django crea la cuenta y emite su sesión; el puente la
+    guarda y responde con el par JWT propio (igual que verify-otp/google).
+    """
+    response = await public_request(
+        "POST", "/register/individual/", json=await _body(request)
+    )
+    if response.status_code != 201:
+        return response
+    return await open_bridge_session(jsonlib.loads(response.body))

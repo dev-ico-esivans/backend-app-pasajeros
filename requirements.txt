@@ -1,0 +1,9 @@
+fastapi==0.115.8
+uvicorn[standard]==0.34.0
+pydantic==2.10.6
+pydantic-settings==2.7.1
+httpx==0.28.1
+SQLAlchemy==2.0.38
+aiomysql==0.2.0
+PyJWT==2.10.1
+redis==5.2.1
