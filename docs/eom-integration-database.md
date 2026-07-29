@@ -1,6 +1,6 @@
 # Contrato de integración EOM ↔ Backend de Pasajeros
 
-Última actualización: 2026-07-28.
+Última actualización: 2026-07-29.
 
 ## Objetivo y frontera de responsabilidad
 
@@ -50,11 +50,13 @@ filas de viajes existentes y no requieren backfill.
 | `0011_corporate_address` | `passengers_corporateaddress` | Favoritos de la APP | `corporate_id` es el colaborador/usuario corporativo de EOM; no representa una empresa. |
 | `0012_trip_rating` | `passengers_triprating` | Satisfacción del servicio | `travel_id`, `driver_id` y `user_id` conservan los vínculos auditables; estrellas, opciones y comentario quedan juntos. |
 | `0013_trip_no_show_report` | `passengers_tripnoshowreport` | Operación y seguridad | Una fila por viaje registra actor, parte ausente, ventana aplicada, estados y contador. |
+| `0015_driver_trip_cancellation_audit` | `passengers_drivertripcancellationaudit` | Operación e historial del conductor | Conserva actor, motivo, observación, etapa, transición y reasignación aunque EOM libere al conductor del viaje. |
 
 `0009_alter_scheduledtripnotificationoutbox_event_type` no crea tabla; amplía
-el catálogo de eventos del outbox existente.
+el catálogo de eventos del outbox existente. `0014` tampoco crea una tabla;
+versiona los nuevos tipos de evento push de beneficiarios.
 
-El inventario completo de la cadena `0001`–`0013`, el orden de despliegue y
+El inventario completo de la cadena `0001`–`0015`, el orden de despliegue y
 los comandos de verificación están en
 `Backesiapp/docs/database-production-rollout.md`.
 
@@ -198,6 +200,32 @@ Endpoints que debe implementar/mapear EOM:
 La identidad y el rol se derivan de la sesión, no se confía en identificadores
 de actor enviados por el dispositivo.
 
+## Diccionario: cancelación realizada por el conductor
+
+Tabla de referencia: `passengers_drivertripcancellationaudit`.
+
+| Campo | Uso |
+| --- | --- |
+| `travel_id` | Viaje oficial de EOM. |
+| `driver_id` | Conductor autenticado que realizó la cancelación. |
+| `reason_code`, `reason_label` | Motivo estructurado y su texto congelado al momento de la acción. |
+| `comment` | Observación opcional del conductor. |
+| `stage` | `BEFORE_START` o `IN_PROGRESS`, según la fase operativa. |
+| `status_before_id`, `status_after_id` | Transición aplicada por EOM. |
+| `reassigned` | Indica que el viaje se liberó para asignarse a otro conductor. |
+| `cancelled_at`, `created_at` | Fecha efectiva de la acción y auditoría técnica. |
+
+La restricción única `(travel_id, driver_id)` hace idempotente la traza. EOM
+debe conservarla aun cuando una cancelación previa al inicio limpie
+`Travel.driver_id`; el servicio debe seguir apareciendo en el historial del
+conductor que lo canceló con la etiqueta exacta “Cancelado por el conductor”,
+el motivo y la observación.
+
+Los viajes existentes no se modifican ni necesitan backfill. Si EOM ya
+dispone de una auditoría equivalente puede mapearla, pero debe entregar los
+mismos datos al historial y preservar fecha/actor originales en los
+reintentos.
+
 ## Tabla descontinuada de `backpasajeros`
 
 `passenger_trip_requests` perteneció a un prototipo anterior del sidecar.
@@ -241,4 +269,6 @@ sean equivalentes.
 6. Se prueba cancelación y reprogramación con eventos al conductor.
 7. Se prueban los tres endpoints de no-show, incluyendo ventanas 5/15,
    idempotencia, historial y viajes legados sin extensión móvil.
-8. Se habilita el modo EOM en `backpasajeros` solo después del smoke test.
+8. Se prueba cancelación del conductor antes y durante el viaje, incluyendo
+   idempotencia, motivo/observación en historial y liberación para reasignar.
+9. Se habilita el modo EOM en `backpasajeros` solo después del smoke test.
