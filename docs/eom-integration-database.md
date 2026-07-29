@@ -185,11 +185,16 @@ Reglas del contrato:
 3. La configuración debe vivir en backend/EOM; en la referencia se expone con
    `PASSENGER_NO_SHOW_DYNAMIC_SECONDS` y
    `PASSENGER_NO_SHOW_BENEFICIARY_SECONDS`.
-4. El cierre emite evento a la contraparte. La fila durable queda disponible
-   para la plataforma operativa y futuras políticas, sin penalización
-   monetaria en esta versión.
+4. El cierre emite evento a la contraparte. Cuando el pasajero o beneficiario
+   reporta al conductor, también se registra
+   `trip.operation_no_show_driver` con audiencia `OPERATIONS`. EOM debe
+   consumir esa novedad con `travelId`, `driverId`, `reportId`, `reportedAt`,
+   `profile` y `reasonCode`.
 5. Los viajes anteriores no requieren fila ni backfill. La ausencia de la
    traza nunca impide consultar su detalle o historial.
+6. El worker FCM no consume la audiencia `OPERATIONS`; permanece `RECORDED`
+   hasta que el conector de EOM la procese. No contiene direcciones, teléfono,
+   correo ni observaciones libres.
 
 Endpoints que debe implementar/mapear EOM:
 
@@ -250,7 +255,8 @@ EOM debe ofrecer a la fachada, con ids idempotentes y estados equivalentes:
 - creación, consulta, cancelación y reprogramación de viaje;
 - historial que incluya actor, motivo y comentario de cancelación;
 - reporte de no-show con ventana parametrizable, cierre diferenciado,
-  trazabilidad, contador y notificación a la contraparte;
+  trazabilidad, contador, notificación a la contraparte y evento operativo
+  durable cuando el ausente es el conductor;
 - asignación y liberación de conductor;
 - transiciones operativas y tracking;
 - emisión/consumo de eventos para notificar a conductor y pasajero.
