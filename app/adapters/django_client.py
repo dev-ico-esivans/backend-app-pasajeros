@@ -32,10 +32,15 @@ class DjangoClient:
         json: dict | None = None,
         params: dict | None = None,
         token: str | None = None,
+        authorization: str | None = None,
         files: dict | None = None,
     ) -> tuple[int, dict]:
         """Llamada genérica al core; con token la hace en nombre del pasajero."""
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        headers = {}
+        if authorization:
+            headers["Authorization"] = authorization
+        elif token:
+            headers["Authorization"] = f"Bearer {token}"
         try:
             async with httpx.AsyncClient(timeout=20) as client:
                 response = await client.request(

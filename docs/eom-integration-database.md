@@ -37,6 +37,11 @@ El modo local `PASSENGERS_TRIP_BACKEND_MODE=core_bridge` dirige la fachada a
 producción hasta que exista una URL interna, autenticación servicio-a-servicio,
 timeouts, reintentos idempotentes y monitoreo acordados con EOM.
 
+La APP de Conductores también consume por esta fachada el cierre de viajes
+dinámicos. Conserva su autenticación `Token` de conductor y `backpasajeros` la
+reenvía sin transformarla al core, que sigue siendo la autoridad de identidad
+y transición. La app no debe llamar directamente a EOM para estos endpoints.
+
 ## Tablas aditivas introducidas en este lote
 
 Las migraciones de referencia viven en
@@ -267,6 +272,31 @@ Los viajes existentes no se modifican ni necesitan backfill. Si EOM ya
 dispone de una auditoría equivalente puede mapearla, pero debe entregar los
 mismos datos al historial y preservar fecha/actor originales en los
 reintentos.
+
+## Cierre corporativo con voucher (HU-C11)
+
+El cierre dinámico corporativo es un contrato de dos fases expuesto por
+`backpasajeros`:
+
+1. `POST /api/driver/trips/{travel_id}/finish/` calcula y congela la tarifa,
+   genera el voucher y responde `completed=false` junto con
+   `requiresClosureConfirmation=true`.
+2. La APP muestra fecha/hora, origen, destino, tarifa final, tipo Corporativo,
+   empresa y la leyenda de documento informativo.
+3. Solo después de visualizarlo, el conductor pulsa `Finalizar servicio`.
+4. `POST /api/driver/trips/{travel_id}/confirm-close/` registra fecha, hora y
+   conductor del cierre, cambia el viaje a Finalizado y responde
+   `completed=true`.
+
+Un reintento de la primera fase nunca cierra el viaje: devuelve el mismo
+voucher congelado. Si la app se reinicia en estado 10, el feed activo debe
+restaurar `voucher` y `requiresClosureConfirmation=true`.
+
+`backpasajeros` valida que el esquema recibido sea `Token` y conserva el
+header para que EOM autentique al conductor. No duplica el viaje ni escribe
+directamente el estado. En builds productivos de la app,
+`PASSENGERS_API_BASE_URL` es obligatorio y debe apuntar a esta fachada; no
+existe fallback directo al core.
 
 ## Tabla descontinuada de `backpasajeros`
 

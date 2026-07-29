@@ -170,3 +170,39 @@ async def public_request(
     if code >= 500:
         raise _core_unavailable()
     return _passthrough(code, body)
+
+
+async def driver_request(
+    method: str,
+    path: str,
+    *,
+    authorization: str,
+    json: dict | None = None,
+    params: dict | None = None,
+) -> JSONResponse:
+    """Fachada de conductor que preserva el Token DRF hasta el core EOM.
+
+    ``backpasajeros`` controla el contrato público, pero no replica usuarios,
+    viajes ni transiciones. Django continúa validando el token del conductor y
+    ejecutando la escritura oficial.
+    """
+    if not authorization.startswith("Token "):
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "error": {
+                    "code": "NOT_AUTHENTICATED",
+                    "message": "Falta el token del conductor.",
+                }
+            },
+        )
+    code, body = await DjangoClient().request(
+        method,
+        path,
+        json=json,
+        params=params,
+        authorization=authorization,
+    )
+    if code >= 500:
+        raise _core_unavailable()
+    return _passthrough(code, body)

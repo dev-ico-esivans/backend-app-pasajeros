@@ -52,6 +52,11 @@ class TripBackendModeTests(unittest.TestCase):
         self.assertIn(("/api/trips/{travel_id}/cancel/", "POST"), routes)
         self.assertIn(("/api/trips/{travel_id}/reschedule/", "POST"), routes)
         self.assertIn(("/api/trips/{travel_id}/contact-action/", "POST"), routes)
+        self.assertIn(("/api/driver/trips/{travel_id}/finish/", "POST"), routes)
+        self.assertIn(
+            ("/api/driver/trips/{travel_id}/confirm-close/", "POST"),
+            routes,
+        )
 
     def test_sidecar_is_rejected_with_an_explicit_configuration_error(self):
         with self.assertRaisesRegex(
@@ -70,6 +75,18 @@ class TripBackendModeTests(unittest.TestCase):
 
         self.assertIn(("/api/notifications/devices/", "POST"), routes)
         self.assertIn(("/api/notifications/devices/", "DELETE"), routes)
+
+    def test_disabled_mode_does_not_expose_driver_core_bridge(self):
+        routes = self._routes_for(None)
+
+        self.assertNotIn(
+            ("/api/driver/trips/{travel_id}/finish/", "POST"),
+            routes,
+        )
+        self.assertNotIn(
+            ("/api/driver/trips/{travel_id}/confirm-close/", "POST"),
+            routes,
+        )
 
     def test_beneficiary_rating_bridge_is_always_registered(self):
         routes = self._routes_for(None)

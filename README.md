@@ -38,6 +38,9 @@ de conexión a la plataforma EOM están documentados en
 - El OTP se **delega** a los endpoints ya construidos en Django
   (`/api/auth/request-otp/`, `/api/auth/verify-otp/`); FastAPI emite el par
   JWT `accessToken` + `refreshToken` que exige el contrato de la APP.
+- El cierre dinámico de conductores también entra por esta fachada. FastAPI
+  conserva el esquema `Token` y Django/EOM valida la identidad y escribe la
+  transición oficial; no se duplican usuarios ni viajes.
 - Redis compartido, **db 1** (huey de Django usa la 0). Los `jti` de los
   refresh tokens viven ahí para poder revocarlos (logout/rotación).
 
@@ -67,6 +70,8 @@ docker compose -f docker-compose.local.yml up -d --build
 | POST | `/trips/request/` | Solicita viaje mediante `core_bridge` |
 | GET | `/trips/scheduled/` | Agenda persistente (solo `core_bridge` por ahora) |
 | GET | `/trips/{id}/` | Detalle/estado mediante `core_bridge` |
+| POST | `/driver/trips/{id}/finish/` | Genera y devuelve el voucher dinámico |
+| POST | `/driver/trips/{id}/confirm-close/` | Confirma el cierre corporativo después de mostrar el voucher |
 | GET | `/health` | Liveness + `tripBackendMode` efectivo |
 
 ## Pendiente (siguientes iteraciones)

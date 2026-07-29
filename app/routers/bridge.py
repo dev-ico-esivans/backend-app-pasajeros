@@ -7,12 +7,14 @@ viajes y estados: aquí no hay lógica ni escritura, solo el puente de sesión
 (app/adapters/django_bridge.py).
 """
 import json as jsonlib
+from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from app.adapters.django_bridge import (
     bridge_request,
+    driver_request,
     open_bridge_session,
     public_request,
 )
@@ -84,6 +86,11 @@ _TRIP_BRIDGE_ROUTES = [
     ("GET", "/trips/{travel_id}/"),
 ]
 
+_DRIVER_BRIDGE_ROUTES = [
+    ("POST", "/driver/trips/{travel_id}/finish/"),
+    ("POST", "/driver/trips/{travel_id}/confirm-close/"),
+]
+
 if get_settings().trip_backend_mode == "core_bridge":
     _AUTHED_ROUTES.extend(_TRIP_BRIDGE_ROUTES)
 
@@ -95,6 +102,11 @@ async def _body(request: Request) -> dict | None:
     try:
         parsed = jsonlib.loads(raw)
     except ValueError:
+        if request.headers.get("content-type", "").startswith(
+            "application/x-www-form-urlencoded"
+        ):
+            form = parse_qs(raw.decode("utf-8"), keep_blank_values=True)
+            return {key: values[-1] for key, values in form.items()}
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -126,6 +138,16 @@ async def _forward_authed(
     )
 
 
+async def _forward_driver(request: Request) -> JSONResponse:
+    return await driver_request(
+        request.method,
+        _django_path(request),
+        authorization=request.headers.get("authorization", ""),
+        json=await _body(request),
+        params=dict(request.query_params),
+    )
+
+
 @router.post("/profile/individual/photo/")
 async def upload_individual_profile_photo(
     user: CurrentUser = Depends(get_current_user),
@@ -152,6 +174,10 @@ for _method, _path in _PUBLIC_ROUTES:
 
 for _method, _path in _AUTHED_ROUTES:
     router.add_api_route(_path, _forward_authed, methods=[_method])
+
+if get_settings().trip_backend_mode == "core_bridge":
+    for _method, _path in _DRIVER_BRIDGE_ROUTES:
+        router.add_api_route(_path, _forward_driver, methods=[_method])
 
 
 @router.post("/register/individual/", response_model=SessionOut, status_code=201)
