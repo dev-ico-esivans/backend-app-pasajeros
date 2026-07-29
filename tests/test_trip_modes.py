@@ -53,6 +53,7 @@ class TripBackendModeTests(unittest.TestCase):
         self.assertIn(("/api/trips/{travel_id}/reschedule/", "POST"), routes)
         self.assertIn(("/api/trips/{travel_id}/contact-action/", "POST"), routes)
         self.assertIn(("/api/driver/trips/{travel_id}/finish/", "POST"), routes)
+        self.assertIn(("/api/driver/trips/{travel_id}/cancel/", "POST"), routes)
         self.assertIn(
             ("/api/driver/trips/{travel_id}/confirm-close/", "POST"),
             routes,
@@ -81,6 +82,10 @@ class TripBackendModeTests(unittest.TestCase):
 
         self.assertNotIn(
             ("/api/driver/trips/{travel_id}/finish/", "POST"),
+            routes,
+        )
+        self.assertNotIn(
+            ("/api/driver/trips/{travel_id}/cancel/", "POST"),
             routes,
         )
         self.assertNotIn(

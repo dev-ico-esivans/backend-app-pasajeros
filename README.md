@@ -70,6 +70,7 @@ docker compose -f docker-compose.local.yml up -d --build
 | POST | `/trips/request/` | Solicita viaje mediante `core_bridge` |
 | GET | `/trips/scheduled/` | Agenda persistente (solo `core_bridge` por ahora) |
 | GET | `/trips/{id}/` | Detalle/estado mediante `core_bridge` |
+| POST | `/driver/trips/{id}/cancel/` | Reenvía motivo y observación al cierre trazado de EOM |
 | POST | `/driver/trips/{id}/finish/` | Genera y devuelve el voucher dinámico |
 | POST | `/driver/trips/{id}/confirm-close/` | Confirma el cierre corporativo después de mostrar el voucher |
 | GET | `/health` | Liveness + `tripBackendMode` efectivo |

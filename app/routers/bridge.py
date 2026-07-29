@@ -87,6 +87,7 @@ _TRIP_BRIDGE_ROUTES = [
 ]
 
 _DRIVER_BRIDGE_ROUTES = [
+    ("POST", "/driver/trips/{travel_id}/cancel/"),
     ("POST", "/driver/trips/{travel_id}/finish/"),
     ("POST", "/driver/trips/{travel_id}/confirm-close/"),
 ]
