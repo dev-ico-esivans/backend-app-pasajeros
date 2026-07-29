@@ -51,12 +51,13 @@ filas de viajes existentes y no requieren backfill.
 | `0012_trip_rating` | `passengers_triprating` | Satisfacción del servicio | `travel_id`, `driver_id` y `user_id` conservan los vínculos auditables; estrellas, opciones y comentario quedan juntos. |
 | `0013_trip_no_show_report` | `passengers_tripnoshowreport` | Operación y seguridad | Una fila por viaje registra actor, parte ausente, ventana aplicada, estados y contador. |
 | `0015_driver_trip_cancellation_audit` | `passengers_drivertripcancellationaudit` | Operación e historial del conductor | Conserva actor, motivo, observación, etapa, transición y reasignación aunque EOM libere al conductor del viaje. |
+| `0017_operational_wait_policy_version` | `passengers_operationalwaitpolicyversion` | Configuración operativa EOM | Historial append-only del cronómetro por perfil, con actor y motivo del cambio. |
 
 `0009_alter_scheduledtripnotificationoutbox_event_type` no crea tabla; amplía
 el catálogo de eventos del outbox existente. `0014` tampoco crea una tabla;
 versiona los nuevos tipos de evento push de beneficiarios.
 
-El inventario completo de la cadena `0001`–`0015`, el orden de despliegue y
+El inventario completo de la cadena `0001`–`0017`, el orden de despliegue y
 los comandos de verificación están en
 `Backesiapp/docs/database-production-rollout.md`.
 
@@ -182,9 +183,11 @@ Reglas del contrato:
 1. Individual y corporativo: 5 minutos por defecto.
 2. Beneficiario: 15 minutos por defecto, tanto cuando reporta al conductor
    como cuando el conductor reporta al beneficiario.
-3. La configuración debe vivir en backend/EOM; en la referencia se expone con
+3. La configuración vive en backend/EOM y se versiona por `INDIVIDUAL`,
+   `CORPORATE` y `BENEFICIARY`. Las variables
    `PASSENGER_NO_SHOW_DYNAMIC_SECONDS` y
-   `PASSENGER_NO_SHOW_BENEFICIARY_SECONDS`.
+   `PASSENGER_NO_SHOW_BENEFICIARY_SECONDS` son únicamente fallback cuando el
+   perfil todavía no tiene una revisión.
 4. El cierre emite evento a la contraparte. Cuando el pasajero o beneficiario
    reporta al conductor, también se registra
    `trip.operation_no_show_driver` con audiencia `OPERATIONS`. EOM debe
@@ -204,6 +207,40 @@ Endpoints que debe implementar/mapear EOM:
 
 La identidad y el rol se derivan de la sesión, no se confía en identificadores
 de actor enviados por el dispositivo.
+
+## Diccionario: cronómetro parametrizable
+
+Tabla de referencia: `passengers_operationalwaitpolicyversion`.
+
+| Campo | Uso |
+| --- | --- |
+| `id` | Revisión global autoincremental; la mayor por perfil es la vigente. |
+| `service_profile` | `INDIVIDUAL`, `CORPORATE` o `BENEFICIARY`. |
+| `wait_seconds` | Duración entre 30 y 86400 segundos. |
+| `changed_by_id` | ID escalar del usuario EOM que realizó el cambio. |
+| `changed_by_username` | Identidad legible congelada para auditoría. |
+| `change_reason` | Justificación obligatoria del cambio. |
+| `created_at` | Fecha efectiva de la revisión. |
+
+La tabla es append-only: nunca se actualiza una revisión anterior. Los viajes
+existentes no necesitan fila ni backfill y conservan los defaults 300/900
+mediante fallback.
+
+Contrato administrativo implementado en `Backesiapp`:
+
+- `GET /api/config/wait-policies/`: devuelve los tres perfiles, valor efectivo,
+  fuente (`DATABASE` o `ENV_FALLBACK`) y metadata de la última revisión.
+- `PUT /api/config/wait-policies/{profile}/`: agrega una revisión con
+  `waitSeconds` y `changeReason`.
+- Ambos requieren autenticación EOM con un usuario Django `is_staff`.
+- La fachada móvil no publica estas escrituras. El endpoint público
+  `GET /api/config/operational-params/` conserva compatibilidad y añade
+  `timeouts.noShowByServiceType`.
+
+Al resolver un viaje, EOM y la app deben usar la política correspondiente al
+perfil del servicio. El mismo valor se envía al conductor en
+`noShowWaitSeconds` y se usa en servidor para autorizar el reporte; no se
+acepta un tiempo enviado por el dispositivo.
 
 ## Diccionario: cancelación realizada por el conductor
 
@@ -275,6 +312,8 @@ sean equivalentes.
 6. Se prueba cancelación y reprogramación con eventos al conductor.
 7. Se prueban los tres endpoints de no-show, incluyendo ventanas 5/15,
    idempotencia, historial y viajes legados sin extensión móvil.
-8. Se prueba cancelación del conductor antes y durante el viaje, incluyendo
+8. Se crean revisiones administrativas por los tres perfiles y se comprueba
+   actor, motivo, fallback y propagación de `noShowWaitSeconds`.
+9. Se prueba cancelación del conductor antes y durante el viaje, incluyendo
    idempotencia, motivo/observación en historial y liberación para reasignar.
-9. Se habilita el modo EOM en `backpasajeros` solo después del smoke test.
+10. Se habilita el modo EOM en `backpasajeros` solo después del smoke test.
