@@ -10,13 +10,33 @@ Arquitectura (ver Diseño de Arquitectura Tecnológica App Pasajeros):
   huey que usa db 0).
 """
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
     # Entorno
     environment: str = "local"
+
+    # Compuerta de integración de viajes:
+    # - disabled: no publica rutas /trips (valor seguro por defecto).
+    # - sidecar: nombre reservado, todavía NO implementado; se rechaza al
+    #   construir Settings para impedir un arranque parcialmente funcional.
+    # - core_bridge: passthrough temporal al módulo aditivo de Django; solo
+    #   debe habilitarse en Docker local o un ambiente expresamente aprobado.
+    trip_backend_mode: Literal["disabled", "sidecar", "core_bridge"] = "disabled"
+    auto_create_owned_tables: bool = False
+
+    @model_validator(mode="after")
+    def reject_unimplemented_trip_mode(self):
+        if self.trip_backend_mode == "sidecar":
+            raise ValueError(
+                "PASSENGERS_TRIP_BACKEND_MODE=sidecar no está implementado; "
+                "usa disabled o core_bridge en un ambiente aprobado"
+            )
+        return self
 
     # MySQL compartida con Django (misma BD del conductor).
     database_url: str = (

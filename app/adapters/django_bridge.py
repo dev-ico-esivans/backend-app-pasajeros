@@ -132,6 +132,7 @@ async def bridge_request(
     *,
     json: dict | None = None,
     params: dict | None = None,
+    files: dict | None = None,
 ) -> JSONResponse:
     """
     Llama un endpoint autenticado de Django con la sesión puente del pasajero
@@ -143,14 +144,14 @@ async def bridge_request(
 
     client = DjangoClient()
     code, body = await client.request(
-        method, path, json=json, params=params, token=tokens["access"]
+        method, path, json=json, params=params, token=tokens["access"], files=files
     )
     if code == 401:
         tokens = await _refresh_django_session(user, tokens["refresh"])
         if tokens is None:
             raise _session_expired()
         code, body = await client.request(
-            method, path, json=json, params=params, token=tokens["access"]
+            method, path, json=json, params=params, token=tokens["access"], files=files
         )
     if code >= 500:
         raise _core_unavailable()

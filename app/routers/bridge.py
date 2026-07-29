@@ -8,7 +8,7 @@ viajes y estados: aquí no hay lógica ni escritura, solo el puente de sesión
 """
 import json as jsonlib
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from app.adapters.django_bridge import (
@@ -16,6 +16,7 @@ from app.adapters.django_bridge import (
     open_bridge_session,
     public_request,
 )
+from app.config import get_settings
 from app.schemas import SessionOut
 from app.security import CurrentUser, get_current_user
 
@@ -24,6 +25,10 @@ router = APIRouter(tags=["bridge"])
 # (método, ruta) idénticos a passengers/urls.py de Django.
 _PUBLIC_ROUTES = [
     ("GET", "/config/operational-params/"),
+    ("POST", "/auth/recovery/identify/"),
+    ("POST", "/auth/recovery/request-otp/"),
+    ("POST", "/auth/recovery/verify-otp/"),
+    ("POST", "/auth/recovery/complete/"),
     ("POST", "/identify/"),
     ("POST", "/registration/validate-document/"),
     ("POST", "/search-beneficiary/"),
@@ -32,6 +37,8 @@ _PUBLIC_ROUTES = [
 ]
 
 _AUTHED_ROUTES = [
+    ("POST", "/notifications/devices/"),
+    ("DELETE", "/notifications/devices/"),
     ("GET", "/profile/individual/"),
     ("PATCH", "/profile/individual/"),
     ("POST", "/profile/individual/deactivate/"),
@@ -40,19 +47,45 @@ _AUTHED_ROUTES = [
     ("POST", "/profile/individual/addresses/"),
     ("PATCH", "/profile/individual/addresses/{address_id}/"),
     ("DELETE", "/profile/individual/addresses/{address_id}/"),
-    ("GET", "/trips/history/"),
     ("POST", "/registration/beneficiary-profile/"),
     ("GET", "/beneficiary/me/"),
     ("GET", "/beneficiary/authorizations/"),
     ("POST", "/beneficiary/trips/{travel_id}/cancel/"),
     ("POST", "/beneficiary/trips/{travel_id}/reschedule/"),
+    ("POST", "/beneficiary/trips/{travel_id}/no-show/"),
+    ("GET", "/beneficiary/trips/pending-rating/"),
+    ("POST", "/beneficiary/trips/{travel_id}/rating/"),
     ("GET", "/beneficiary/addresses/"),
     ("POST", "/beneficiary/addresses/"),
     ("PATCH", "/beneficiary/addresses/{address_id}/"),
     ("DELETE", "/beneficiary/addresses/{address_id}/"),
     ("GET", "/beneficiary/trips/history/"),
     ("GET", "/corporate/config/"),
+    ("GET", "/corporate/addresses/"),
+    ("POST", "/corporate/addresses/"),
+    ("PATCH", "/corporate/addresses/{address_id}/"),
+    ("DELETE", "/corporate/addresses/{address_id}/"),
 ]
+
+_TRIP_BRIDGE_ROUTES = [
+    # Las rutas literales van antes del path param para que ganen en FastAPI.
+    ("GET", "/trips/history/"),
+    ("GET", "/trips/scheduled/"),
+    ("POST", "/trips/quote/"),
+    ("POST", "/trips/request/"),
+    ("GET", "/trips/active/"),
+    ("POST", "/trips/{travel_id}/cancel/"),
+    ("POST", "/trips/{travel_id}/reassign/"),
+    ("POST", "/trips/{travel_id}/tracking-ticket/"),
+    ("POST", "/trips/{travel_id}/contact-action/"),
+    ("POST", "/trips/{travel_id}/reschedule/"),
+    ("POST", "/trips/{travel_id}/no-show/"),
+    ("POST", "/trips/{travel_id}/rating/"),
+    ("GET", "/trips/{travel_id}/"),
+]
+
+if get_settings().trip_backend_mode == "core_bridge":
+    _AUTHED_ROUTES.extend(_TRIP_BRIDGE_ROUTES)
 
 
 async def _body(request: Request) -> dict | None:
@@ -90,6 +123,27 @@ async def _forward_authed(
         _django_path(request),
         json=await _body(request),
         params=dict(request.query_params),
+    )
+
+
+@router.post("/profile/individual/photo/")
+async def upload_individual_profile_photo(
+    user: CurrentUser = Depends(get_current_user),
+    photo: UploadFile = File(...),
+) -> JSONResponse:
+    """Puente multipart; el core autentica, valida y escribe en Firebase."""
+    content = await photo.read()
+    return await bridge_request(
+        user,
+        "POST",
+        "/profile/individual/photo/",
+        files={
+            "photo": (
+                photo.filename or "profile.jpg",
+                content,
+                photo.content_type or "application/octet-stream",
+            )
+        },
     )
 
 

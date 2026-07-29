@@ -32,6 +32,7 @@ class DjangoClient:
         json: dict | None = None,
         params: dict | None = None,
         token: str | None = None,
+        files: dict | None = None,
     ) -> tuple[int, dict]:
         """Llamada genérica al core; con token la hace en nombre del pasajero."""
         headers = {"Authorization": f"Bearer {token}"} if token else {}
@@ -43,6 +44,7 @@ class DjangoClient:
                     json=json,
                     params=params,
                     headers=headers,
+                    files=files,
                 )
         except httpx.HTTPError:
             # Core inalcanzable: los callers tratan >=500 como CORE_UNAVAILABLE.

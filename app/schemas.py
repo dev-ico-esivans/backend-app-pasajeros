@@ -71,9 +71,17 @@ class GeoPoint(BaseModel):
 
 
 class TripRequestIn(BaseModel):
-    origin: GeoPoint
-    destination: GeoPoint
-    vehicleType: str = "Van"
+    # Camino recomendado: cotizar en POST /trips/quote/ y mandar el quoteId
+    # (origen/destino/clase ya viven en la cotización). El camino con datos
+    # crudos exige origin+destination+vehicleClass+distanceMeters.
+    quoteId: int | None = None
+    origin: GeoPoint | None = None
+    destination: GeoPoint | None = None
+    vehicleType: str = "Van"  # legado de la fachada; Django usa vehicleClass
+    vehicleClass: int | None = None
+    distanceMeters: int | None = Field(default=None, ge=1)
+    durationMinutes: int | None = Field(default=None, ge=0)
+    observations: str | None = Field(default=None, max_length=500)
     scheduledAt: datetime | None = None
     idempotencyKey: str | None = Field(default=None, max_length=64)
 
@@ -82,6 +90,20 @@ class TripRequestOut(BaseModel):
     tripId: int
     status: str
     estimatedFare: float | None = None
+    currency: str | None = None
+    scheduledAt: str | None = None
+    securityCode: str | None = None
+    fareBreakdown: dict | None = None
+    djangoTravelId: int | None = None
+
+
+class TripCancelIn(BaseModel):
+    reason: str | None = Field(default=None, max_length=40)
+    comment: str | None = Field(default=None, max_length=255)
+
+
+class TripRescheduleIn(BaseModel):
+    scheduledAt: datetime
 
 
 class TripDetailOut(BaseModel):

@@ -14,13 +14,15 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.db import create_owned_tables
-from app.routers import auth, bridge, me, trips
+from app.routers import auth, bridge, me
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Solo tablas propias del dominio pasajeros; nunca toca las de Django.
-    await create_owned_tables()
+    # Creación automática solo con habilitación explícita (Docker local). En
+    # ambientes superiores el esquema se provisiona con migraciones revisadas.
+    if get_settings().auto_create_owned_tables:
+        await create_owned_tables()
     yield
 
 
@@ -38,13 +40,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Prefijo /api: mismas rutas que Django para que la APP cambie solo el host.
-# El bridge va antes que trips para que /api/trips/history/ (fachada Django)
-# gane sobre /api/trips/{trip_id} (nativo).
+# Las rutas de viaje requieren un modo explícito. El valor seguro por defecto
+# es ``disabled``; Docker local usa temporalmente ``core_bridge``.
 app.include_router(auth.router, prefix="/api")
 app.include_router(me.router, prefix="/api")
 app.include_router(bridge.router, prefix="/api")
-app.include_router(trips.router, prefix="/api")
 
 
 @app.exception_handler(HTTPException)
@@ -60,4 +60,9 @@ async def contract_error_format(_: Request, exc: HTTPException) -> JSONResponse:
 
 @app.get("/health", tags=["ops"])
 async def health() -> dict:
-    return {"status": "ok", "service": "passengers-api"}
+    return {
+        "status": "ok",
+        "service": "passengers-api",
+        "tripBackendMode": settings.trip_backend_mode,
+        "autoCreateOwnedTables": settings.auto_create_owned_tables,
+    }

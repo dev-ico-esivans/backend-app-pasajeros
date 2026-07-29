@@ -1,0 +1,244 @@
+# Contrato de integración EOM ↔ Backend de Pasajeros
+
+Última actualización: 2026-07-28.
+
+## Objetivo y frontera de responsabilidad
+
+`backpasajeros` centraliza la API consumida por la APP de Pasajeros. EOM es la
+plataforma operativa y la fuente de verdad de:
+
+- empresas, convenios, cartera/saldo y usuarios corporativos;
+- viajes, asignación de conductor, estados y tracking;
+- catálogo tarifario y cálculo operativo;
+- datos maestros de conductores, vehículos y beneficiarios.
+
+La integración no debe crear una segunda tabla de empresas ni una copia
+independiente del viaje. En local, `Backesiapp` implementa esos contratos como
+un `core_bridge` ejecutable para QA. En producción, EOM puede adoptar las
+migraciones Django de referencia o implementar estructuras equivalentes, pero
+debe conservar el contrato de API y la trazabilidad descrita aquí.
+
+## Flujo de conexión
+
+```text
+APP Pasajeros
+    │ HTTPS / JWT
+    ▼
+backpasajeros (fachada y contrato público)
+    │ integración autenticada con EOM
+    ▼
+EOM (empresas, convenios, viajes, tarifas y operación)
+    │
+    └── tablas aditivas de auditoría/experiencia, o equivalentes
+```
+
+El modo local `PASSENGERS_TRIP_BACKEND_MODE=core_bridge` dirige la fachada a
+`Backesiapp`. El valor seguro por defecto es `disabled`; no se debe habilitar
+producción hasta que exista una URL interna, autenticación servicio-a-servicio,
+timeouts, reintentos idempotentes y monitoreo acordados con EOM.
+
+## Tablas aditivas introducidas en este lote
+
+Las migraciones de referencia viven en
+`Backesiapp/passenger_trip_dispatch/migrations/`. Son aditivas: no alteran
+filas de viajes existentes y no requieren backfill.
+
+| Migración | Tabla física | Responsable lógico | Relación con EOM |
+| --- | --- | --- | --- |
+| `0008_beneficiarytripaction_and_more` | `passengers_beneficiarytripaction` | Auditoría de la experiencia pasajero | `travel_id` y `driver_id` escalares de EOM. |
+| `0010_tripfarecalculationtrace` | `passengers_tripfarecalculationtrace` | Auditoría tarifaria | Snapshot ligado al viaje, cotización y tarifa de EOM. |
+| `0011_corporate_address` | `passengers_corporateaddress` | Favoritos de la APP | `corporate_id` es el colaborador/usuario corporativo de EOM; no representa una empresa. |
+| `0012_trip_rating` | `passengers_triprating` | Satisfacción del servicio | `travel_id`, `driver_id` y `user_id` conservan los vínculos auditables; estrellas, opciones y comentario quedan juntos. |
+| `0013_trip_no_show_report` | `passengers_tripnoshowreport` | Operación y seguridad | Una fila por viaje registra actor, parte ausente, ventana aplicada, estados y contador. |
+
+`0009_alter_scheduledtripnotificationoutbox_event_type` no crea tabla; amplía
+el catálogo de eventos del outbox existente.
+
+El inventario completo de la cadena `0001`–`0013`, el orden de despliegue y
+los comandos de verificación están en
+`Backesiapp/docs/database-production-rollout.md`.
+
+## Diccionario: trazabilidad de tarifa
+
+Tabla de referencia: `passengers_tripfarecalculationtrace`.
+
+| Campo | Tipo de referencia | Uso |
+| --- | --- | --- |
+| `id` | entero PK | Identificador interno de la traza. |
+| `travel_id` | entero, indexado | Viaje oficial de EOM. |
+| `passenger_trip_id` | entero, indexado | Extensión del viaje de la APP. |
+| `quote_id` | entero nullable, indexado | Cotización aceptada, cuando exista. |
+| `calculation_type` | `QUOTE` / `FINAL` | Distingue oferta aceptada y liquidación. |
+| `algorithm_version` | texto(32) | Versión del algoritmo o integración usada. |
+| `fare_rate_id` | entero nullable, indexado | Tarifa/configuración seleccionada en EOM. |
+| `inputs` | JSON | Entradas: distancia, duración, fecha, vehículo y contexto. |
+| `parameters` | JSON | Parámetros tarifarios vigentes usados en ese cálculo. |
+| `adjustments` | JSON | Recargos, descuentos, espera u otros ajustes aplicados. |
+| `result` | JSON | Importe, moneda y resultado redondeado. |
+| `breakdown` | JSON | Desglose recibido/producido por el motor tarifario. |
+| `calculated_at` | fecha-hora | Momento efectivo del cálculo. |
+| `created_at`, `updated_at` | fecha-hora | Auditoría técnica de la fila. |
+
+La restricción única `(travel_id, calculation_type)` hace idempotente cada
+fase. Un viaje histórico sin traza continúa siendo válido; la API debe
+responder sin inventar parámetros ni modificar su tarifa.
+
+### Momento de escritura
+
+1. Al aceptar una cotización y crear el viaje, se conserva una traza `QUOTE`.
+2. Al finalizar/liquidar el servicio, se conserva una traza `FINAL`.
+3. Los reintentos no reemplazan evidencia ya persistida.
+4. Si EOM calcula la tarifa, debe devolver a `backpasajeros` el identificador
+   de configuración, versión, entradas, parámetros, ajustes, resultado y
+   desglose necesarios para persistir el snapshot.
+
+### Snapshot del voucher corporativo
+
+Al finalizar, el JSON persistente de liquidación conserva `voucherSnapshot`
+con identificadores de voucher/viaje/usuario/conductor, tiempos
+solicitado-programado-iniciado-finalizado, origen y destino con coordenadas,
+tarifa/moneda/tipo de servicio, empresa (id/nombre/NIT) y `isInvoice: false`.
+
+El voucher consultado después debe salir de ese snapshot, no de los datos
+maestros actuales de la empresa ni de campos editables del viaje. No se creó
+una tabla adicional para este cambio: se usa el JSON versionable ya asociado
+al viaje y la traza `FINAL` conserva la misma evidencia. Los viajes anteriores
+sin `voucherSnapshot` mantienen una lectura compatible desde el legado.
+
+## Diccionario: acciones de beneficiario
+
+Tabla de referencia: `passengers_beneficiarytripaction`.
+
+| Grupo | Campos |
+| --- | --- |
+| Enlace | `travel_id`, `document_number`, `driver_id` |
+| Acción | `action` (`CANCEL` / `RESCHEDULE`) |
+| Evidencia | `reason`, `notes`, `previous_status_id`, `new_status_id` |
+| Fechas | `previous_datetime`, `new_datetime`, `created_at` |
+
+EOM debe aceptar el evento junto con la transición del viaje. No se usa el
+texto libre de observaciones como única auditoría.
+
+## Diccionario: dirección favorita corporativa
+
+Tabla de referencia: `passengers_corporateaddress`.
+
+| Campo | Uso |
+| --- | --- |
+| `id` | Identificador de la dirección favorita. |
+| `corporate_id` | Identificador externo del colaborador/usuario en EOM. |
+| `label` | Nombre visible, por ejemplo Casa u Oficina. |
+| `address` | Dirección formateada. |
+| `latitude`, `longitude` | Coordenadas opcionales. |
+
+Esta tabla no almacena empresa, convenio, saldo ni cartera. La autorización
+de acceso debe resolverse con la identidad corporativa validada por EOM; nunca
+se acepta un `corporate_id` arbitrario enviado por el cliente.
+
+## Diccionario: calificación y comentarios
+
+Tabla de referencia: `passengers_triprating`.
+
+| Campo | Uso |
+| --- | --- |
+| `travel_id` | Viaje finalizado de EOM; es único para impedir duplicados. |
+| `user_id` | Usuario autenticado que recibió el servicio. |
+| `driver_id` | Conductor que prestó el servicio, cuando existe. |
+| `stars` | Valor de 1 a 5 validado por API. |
+| `options` | IDs configurables positivos o negativos según las estrellas. |
+| `comment` | Texto libre opcional, máximo configurable de 250 en la referencia. |
+| `created_at` | Momento de registro de la respuesta. |
+
+Para beneficiarios, el cierre emitido por EOM produce un evento durable
+`trip.finished`. `GET /beneficiary/trips/pending-rating/` solo ofrece cierres
+dirigidos al usuario que aún no tienen fila; el `POST` de calificación valida
+además que el documento del viaje pertenezca a la sesión. Esto evita solicitar
+calificaciones de viajes legados y permite que la pantalla se dispare al
+sincronizar el cierre del conductor.
+
+## Diccionario: reporte de no-show
+
+Tabla de referencia: `passengers_tripnoshowreport`.
+
+| Campo | Uso |
+| --- | --- |
+| `travel_id` | Viaje oficial de EOM; único para hacer idempotente el cierre. |
+| `reporter_role` | `PASSENGER` o `DRIVER`. |
+| `reporter_profile` | `INDIVIDUAL`, `CORPORATE`, `BENEFICIARY` o `DRIVER`. |
+| `reporter_id` | Identificador escalar del usuario/conductor que reportó. |
+| `reported_role` | Rol de la parte que no se presentó. |
+| `reported_id` | Identificador escalar cuando existe: usuario o conductor. |
+| `reported_subject_hash` | Clave SHA-256 estable para beneficiarios sin duplicar su documento en claro. |
+| `reason_code`, `comment` | Motivo estructurado y nota opcional. |
+| `wait_policy_seconds` | Ventana efectiva que autorizó el cierre. |
+| `trigger_at`, `reported_at` | Momento habilitado y momento real del reporte. |
+| `status_before_id`, `status_after_id` | Transición operativa diferenciada de cancelación voluntaria. |
+| `reported_no_show_count` | Consecutivo de no-show de la parte reportada. |
+
+Reglas del contrato:
+
+1. Individual y corporativo: 5 minutos por defecto.
+2. Beneficiario: 15 minutos por defecto, tanto cuando reporta al conductor
+   como cuando el conductor reporta al beneficiario.
+3. La configuración debe vivir en backend/EOM; en la referencia se expone con
+   `PASSENGER_NO_SHOW_DYNAMIC_SECONDS` y
+   `PASSENGER_NO_SHOW_BENEFICIARY_SECONDS`.
+4. El cierre emite evento a la contraparte. La fila durable queda disponible
+   para la plataforma operativa y futuras políticas, sin penalización
+   monetaria en esta versión.
+5. Los viajes anteriores no requieren fila ni backfill. La ausencia de la
+   traza nunca impide consultar su detalle o historial.
+
+Endpoints que debe implementar/mapear EOM:
+
+- `POST /trips/{id}/no-show/` para individual/corporativo;
+- `POST /beneficiary/trips/{id}/no-show/` para beneficiario;
+- `POST /driver/trips/{id}/no-show/` para conductor.
+
+La identidad y el rol se derivan de la sesión, no se confía en identificadores
+de actor enviados por el dispositivo.
+
+## Tabla descontinuada de `backpasajeros`
+
+`passenger_trip_requests` perteneció a un prototipo anterior del sidecar.
+Quedó fuera del router activo porque duplicaba el viaje oficial y generaba
+riesgo de desincronización.
+
+- No se debe crear en un ambiente nuevo.
+- No se debe usar como requisito de la integración EOM.
+- Si ya existe, primero se confirma que no tenga consumidores ni filas
+  pendientes; su eliminación requiere una migración separada, respaldo y
+  aprobación explícita.
+- `create_all` permanece limitado al entorno local y no sustituye migraciones
+  de producción.
+
+## Requisitos mínimos de API para EOM
+
+EOM debe ofrecer a la fachada, con ids idempotentes y estados equivalentes:
+
+- autenticación/identidad de individual, beneficiario y corporativo;
+- lectura de empresa, convenio, saldo/cartera y restricciones del corporativo;
+- cotización con parámetros auditables;
+- creación, consulta, cancelación y reprogramación de viaje;
+- historial que incluya actor, motivo y comentario de cancelación;
+- reporte de no-show con ventana parametrizable, cierre diferenciado,
+  trazabilidad, contador y notificación a la contraparte;
+- asignación y liberación de conductor;
+- transiciones operativas y tracking;
+- emisión/consumo de eventos para notificar a conductor y pasajero.
+
+Los nombres internos de tablas de EOM pueden diferir. Lo obligatorio es que
+los identificadores, invariantes, idempotencia y datos auditables del contrato
+sean equivalentes.
+
+## Lista de salida a producción
+
+1. EOM confirma el mapeo de cada endpoint y campo de este documento.
+2. Se revisa el plan de migración equivalente y un respaldo recuperable.
+3. Se aplican migraciones aditivas antes de habilitar la fachada.
+4. Se prueban viajes nuevos y viajes históricos sin filas aditivas.
+5. Se valida cotización `QUOTE` y liquidación `FINAL` con snapshots completos.
+6. Se prueba cancelación y reprogramación con eventos al conductor.
+7. Se prueban los tres endpoints de no-show, incluyendo ventanas 5/15,
+   idempotencia, historial y viajes legados sin extensión móvil.
+8. Se habilita el modo EOM en `backpasajeros` solo después del smoke test.

@@ -67,6 +67,12 @@ async def verify_otp(payload: OtpVerifyIn):
         result = await client.verify_otp(payload.channel, payload.value, payload.code)
     except DjangoError as exc:
         return _django_error(exc)
+    # HU-005 CA5 / HU-008 CA1: número verificado pero sin cuenta aún. No hay
+    # sesión que abrir; se propaga {isNewUser, channel, value} tal cual para que
+    # la APP arranque el registro con el teléfono ya validado. Se usa
+    # JSONResponse para saltar el filtro de response_model=SessionOut.
+    if result.get("isNewUser"):
+        return JSONResponse(status_code=200, content=result)
     return await open_bridge_session(result)
 
 
