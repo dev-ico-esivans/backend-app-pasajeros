@@ -51,6 +51,8 @@ _AUTHED_ROUTES = [
     ("DELETE", "/profile/individual/addresses/{address_id}/"),
     ("POST", "/registration/beneficiary-profile/"),
     ("GET", "/beneficiary/me/"),
+    ("POST", "/beneficiary/contact-change/"),
+    ("POST", "/beneficiary/confirm-contact-change/"),
     ("GET", "/beneficiary/authorizations/"),
     ("POST", "/beneficiary/trips/{travel_id}/cancel/"),
     ("POST", "/beneficiary/trips/{travel_id}/reschedule/"),
