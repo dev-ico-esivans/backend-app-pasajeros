@@ -64,6 +64,11 @@ _AUTHED_ROUTES = [
     ("PATCH", "/beneficiary/addresses/{address_id}/"),
     ("DELETE", "/beneficiary/addresses/{address_id}/"),
     ("GET", "/beneficiary/trips/history/"),
+    # HU-013 CA3: últimas ubicaciones reales del pasajero.
+    ("GET", "/places/recent/"),
+    ("GET", "/corporate/profile/"),
+    ("PATCH", "/corporate/profile/"),
+    ("POST", "/corporate/profile/confirm-contact-change/"),
     ("GET", "/corporate/config/"),
     ("GET", "/corporate/addresses/"),
     ("POST", "/corporate/addresses/"),
@@ -151,17 +156,15 @@ async def _forward_driver(request: Request) -> JSONResponse:
     )
 
 
-@router.post("/profile/individual/photo/")
-async def upload_individual_profile_photo(
-    user: CurrentUser = Depends(get_current_user),
-    photo: UploadFile = File(...),
+async def _bridge_photo_upload(
+    user: CurrentUser, django_path: str, photo: UploadFile
 ) -> JSONResponse:
     """Puente multipart; el core autentica, valida y escribe en Firebase."""
     content = await photo.read()
     return await bridge_request(
         user,
         "POST",
-        "/profile/individual/photo/",
+        django_path,
         files={
             "photo": (
                 photo.filename or "profile.jpg",
@@ -170,6 +173,30 @@ async def upload_individual_profile_photo(
             )
         },
     )
+
+
+@router.post("/profile/individual/photo/")
+async def upload_individual_profile_photo(
+    user: CurrentUser = Depends(get_current_user),
+    photo: UploadFile = File(...),
+) -> JSONResponse:
+    return await _bridge_photo_upload(user, "/profile/individual/photo/", photo)
+
+
+@router.post("/beneficiary/photo/")
+async def upload_beneficiary_profile_photo(
+    user: CurrentUser = Depends(get_current_user),
+    photo: UploadFile = File(...),
+) -> JSONResponse:
+    return await _bridge_photo_upload(user, "/beneficiary/photo/", photo)
+
+
+@router.post("/corporate/photo/")
+async def upload_corporate_profile_photo(
+    user: CurrentUser = Depends(get_current_user),
+    photo: UploadFile = File(...),
+) -> JSONResponse:
+    return await _bridge_photo_upload(user, "/corporate/photo/", photo)
 
 
 for _method, _path in _PUBLIC_ROUTES:
