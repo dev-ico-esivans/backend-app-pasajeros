@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.db import create_owned_tables
-from app.routers import auth, bridge, me
+from app.routers import auth, bridge, legal, me
 
 
 @asynccontextmanager
@@ -44,6 +44,7 @@ app.add_middleware(
 # es ``disabled``; Docker local usa temporalmente ``core_bridge``.
 app.include_router(auth.router, prefix="/api")
 app.include_router(me.router, prefix="/api")
+app.include_router(legal.router, prefix="/api")
 app.include_router(bridge.router, prefix="/api")
 
 
