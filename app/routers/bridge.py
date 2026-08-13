@@ -51,6 +51,9 @@ _AUTHED_ROUTES = [
     ("DELETE", "/profile/individual/addresses/{address_id}/"),
     ("POST", "/registration/beneficiary-profile/"),
     ("GET", "/beneficiary/me/"),
+    # Paso 1 de 2 del registro del beneficiario (precarga y corrección).
+    ("GET", "/beneficiary/registration-data/"),
+    ("PATCH", "/beneficiary/registration-data/"),
     ("POST", "/beneficiary/contact-change/"),
     ("POST", "/beneficiary/confirm-contact-change/"),
     ("GET", "/beneficiary/authorizations/"),

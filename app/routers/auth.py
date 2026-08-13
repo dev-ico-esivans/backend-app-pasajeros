@@ -98,6 +98,23 @@ async def refresh_session(body: dict = Body(default={})):
     user_id = int(claims["sub"])
     profile = claims.get("profile", "INDIVIDUAL")
 
+    # Sin sesión puente viva en el core, renovar solo produce un token que va a
+    # dar 401 en cada llamada siguiente: la App entraba en un ciclo de
+    # refresh-200 / petición-401 del que no salía ni cerrando sesión (visto el
+    # 10/08/2026 al reiniciar cuentas con la App abierta). Mejor cortar aquí
+    # para que la App cierre sesión y el usuario vuelva a entrar.
+    if not await load_django_session(profile, user_id):
+        await revoke_refresh_token(token)
+        return JSONResponse(
+            status_code=401,
+            content={
+                "error": {
+                    "code": "SESSION_EXPIRED",
+                    "message": "La sesión expiró. Vuelve a iniciar sesión.",
+                }
+            },
+        )
+
     # Rotación: revoca el refresh usado y entrega un par nuevo.
     await revoke_refresh_token(token)
     access = create_access_token(user_id, profile, None)
